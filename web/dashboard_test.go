@@ -29,4 +29,10 @@ func TestConnectPinsTheCountryAndCity(t *testing.T) {
 	if !strings.Contains(js, `action: "location"`) {
 		t.Fatal("the chosen place is not sent")
 	}
+	if strings.Contains(html, `id="pause-sw"`) || strings.Contains(js, "/api/pause") {
+		t.Fatal("pause is a setting again")
+	}
+	if !strings.Contains(html, "Set one to Direct") {
+		t.Fatal("the dashboard does not say how a device reaches the internet while Mullvad is down")
+	}
 }

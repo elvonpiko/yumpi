@@ -50,7 +50,7 @@ function flash(msg) {
 }
 
 function holding() {
-  return !!(data && data.mullvad && data.mullvad.block_when_down && !data.mullvad.connected);
+  return !!(data && data.mullvad && !data.mullvad.connected);
 }
 
 function recovering() {
@@ -200,15 +200,15 @@ function render() {
     syncControl($("band"), bandValue);
   }
   const live = $("live");
-  const paused = holding();
+  const down = holding();
   const back = recovering();
-  live.querySelector("i").className = data.mullvad.connected ? "" : (back && !paused ? "dot w" : "dot r");
-  live.querySelector("span").textContent = data.mullvad.connected ? "Protected" : (paused ? "Paused" : (back ? "Reconnecting" : "Direct"));
+  live.querySelector("i").className = data.mullvad.connected ? "" : (back ? "dot w" : "dot r");
+  live.querySelector("span").textContent = data.mullvad.connected ? "Protected" : (back ? "Reconnecting" : "Paused");
   const online = (data.devices || []).filter((d) => d.online);
   const via = online.filter((d) => d.vpn).length;
   let viaLabel = "Through Mullvad";
-  if (paused) viaLabel = "Paused";
-  else if (back) viaLabel = "Reconnecting";
+  if (back) viaLabel = "Reconnecting";
+  else if (down) viaLabel = "Paused";
   setText("stat-online", String(data.online));
   setText("stat-mullvad", String(via));
   setText("stat-mullvad-label", viaLabel);
@@ -234,9 +234,7 @@ function render() {
   setText("ov-leases", data.leases_used + " of " + data.pool_size);
   setText("vpn-pin", data.mullvad.pinned || "Any country");
   const note = $("pause-note");
-  if (note) note.hidden = !(data.mullvad && data.mullvad.block_when_down);
-  const pause = $("pause-sw");
-  if (pause && document.activeElement !== pause) pause.checked = !!(data.mullvad && data.mullvad.block_when_down);
+  if (note) note.hidden = !holding();
   const gsw = $("guest-sw");
   const gssid = $("guest-ssid");
   if (gsw && document.activeElement !== gsw) gsw.checked = !!(data.guest && data.guest.enabled);
@@ -372,18 +370,6 @@ $("vpn-btn").addEventListener("click", async () => {
     setTimeout(() => refresh().catch(() => {}), 1200);
   } catch (err) {
     $("vpn-err").textContent = err.message;
-  }
-});
-
-$("pause-sw").addEventListener("change", async () => {
-  const on = $("pause-sw").checked;
-  try {
-    await api("/api/pause", { enabled: on });
-    flash(on ? "Internet pauses when Mullvad drops" : "Internet stays up when Mullvad drops");
-    await refresh();
-  } catch (err) {
-    $("pause-sw").checked = !on;
-    flash(err.message);
   }
 });
 

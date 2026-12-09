@@ -11,20 +11,19 @@ import (
 
 // Input is everything the ruleset is allowed to depend on.
 type Input struct {
-	WiFiIface     string
-	LANIface      string
-	VPNIface      string
-	TunnelDNS     netip.Addr
-	DirectDNS     netip.Addr
-	WiFiNet       netip.Prefix
-	LANNet        netip.Prefix
-	Bypass        []netip.Addr
-	VPNUp         bool
-	BlockWhenDown bool
-	GuestIface    string
-	GuestGW       netip.Addr
-	GuestNet      netip.Prefix
-	GuestOn       bool
+	WiFiIface  string
+	LANIface   string
+	VPNIface   string
+	TunnelDNS  netip.Addr
+	DirectDNS  netip.Addr
+	WiFiNet    netip.Prefix
+	LANNet     netip.Prefix
+	Bypass     []netip.Addr
+	VPNUp      bool
+	GuestIface string
+	GuestGW    netip.Addr
+	GuestNet   netip.Prefix
+	GuestOn    bool
 }
 
 var ifaceRE = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_.:-]{0,14}$`)
@@ -49,9 +48,6 @@ func Render(in Input) (string, error) {
 		return "", fmt.Errorf("dns addresses must be ipv4")
 	}
 	bypass := uniqueAddrs(in.Bypass)
-	// Fail-open sends every client out the normal route. Pausing keeps that
-	// path for direct devices only, and the forward rules drop the rest.
-	failOpen := !in.VPNUp && !in.BlockWhenDown
 
 	var b strings.Builder
 	b.WriteString("add table inet yumpi\n")
@@ -72,29 +68,21 @@ func Render(in Input) (string, error) {
 	}
 
 	b.WriteString("add chain inet yumpi dstnat { type nat hook prerouting priority dstnat ; policy accept ; }\n")
-	who := "@bypass"
-	if failOpen {
-		who = "@clients"
-	}
-	fmt.Fprintf(&b, "add rule inet yumpi dstnat ip saddr %s ip daddr %s udp dport 53 dnat ip to %s:53\n", who, in.TunnelDNS, in.DirectDNS)
-	fmt.Fprintf(&b, "add rule inet yumpi dstnat ip saddr %s ip daddr %s tcp dport 53 dnat ip to %s:53\n", who, in.TunnelDNS, in.DirectDNS)
+	// Only a device set to direct may use the normal resolver. Everyone else
+	// keeps Mullvad DNS, which is unreachable while the tunnel is down.
+	fmt.Fprintf(&b, "add rule inet yumpi dstnat ip saddr @bypass ip daddr %s udp dport 53 dnat ip to %s:53\n", in.TunnelDNS, in.DirectDNS)
+	fmt.Fprintf(&b, "add rule inet yumpi dstnat ip saddr @bypass ip daddr %s tcp dport 53 dnat ip to %s:53\n", in.TunnelDNS, in.DirectDNS)
 
 	// -90 is after dstnat (-100) and after Mullvad's own prerouting (-199).
 	// The chain cannot be named "mark": that word is an nftables keyword.
 	b.WriteString("add chain inet yumpi exclude { type filter hook prerouting priority -90 ; policy accept ; }\n")
-	markWho := "@bypass"
-	if failOpen {
-		markWho = "@clients"
-	}
-	fmt.Fprintf(&b, "add rule inet yumpi exclude ip saddr %s ip daddr != { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16 } ct mark set 0x00000f41 meta mark set 0x6d6f6c65\n", markWho)
-	if !failOpen {
-		// Mullvad keeps applying a mark for the life of a connection. Clear it
-		// once that address is no longer on the direct path, including when a
-		// paused device still carries a mark from before the tunnel dropped.
-		// Traffic headed for another device on YumPi is excluded: that mark is
-		// what keeps the packet on the local route instead of inside the tunnel.
-		b.WriteString("add rule inet yumpi exclude ip saddr @clients ip saddr != @bypass ip daddr != @clients ct mark set 0 meta mark set 0\n")
-	}
+	b.WriteString("add rule inet yumpi exclude ip saddr @bypass ip daddr != { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16 } ct mark set 0x00000f41 meta mark set 0x6d6f6c65\n")
+	// Mullvad keeps applying a mark for the life of a connection. Clear it
+	// once that address is no longer on the direct path, including when the
+	// tunnel is down and the device is waiting. Traffic headed for another
+	// device on YumPi is excluded: that mark is what keeps the packet on the
+	// local route instead of inside the tunnel.
+	b.WriteString("add rule inet yumpi exclude ip saddr @clients ip saddr != @bypass ip daddr != @clients ct mark set 0 meta mark set 0\n")
 	// Traffic between two home devices has to stay on the normal route, and
 	// Mullvad's forward chain has to let it through. The packet mark keeps the
 	// route local. The conntrack mark is what that chain accepts.
@@ -127,13 +115,10 @@ func Render(in Input) (string, error) {
 	if in.VPNUp && in.VPNIface != "" {
 		fmt.Fprintf(&b, "add rule inet yumpi srcnat oifname %q meta nfproto ipv4 masquerade\n", in.VPNIface)
 	}
-	// Masquerade is for the path out to the internet. A packet whose destination
-	// is another device on YumPi keeps its own address, so SSH and ping see it.
-	if failOpen {
-		b.WriteString("add rule inet yumpi srcnat ip saddr @clients oifname " + quote(in.LANIface) + " ip daddr != @clients meta nfproto ipv4 masquerade\n")
-	} else {
-		b.WriteString("add rule inet yumpi srcnat ip saddr @bypass oifname " + quote(in.LANIface) + " ip daddr != @clients meta nfproto ipv4 masquerade\n")
-	}
+	// Masquerade is for the direct path out to the internet. A packet whose
+	// destination is another device on YumPi keeps its own address, so SSH and
+	// ping see it. Devices set to Mullvad are not rewritten onto that path.
+	b.WriteString("add rule inet yumpi srcnat ip saddr @bypass oifname " + quote(in.LANIface) + " ip daddr != @clients meta nfproto ipv4 masquerade\n")
 	return b.String(), nil
 }
 
@@ -197,31 +182,22 @@ func ForwardRules(in Input) [][]string {
 		)
 		return rules
 	}
-	if in.BlockWhenDown {
-		// Local addresses stay reachable. Internet for a direct device is the
-		// marked flow. Everything else from a client is dropped here so a later
-		// Docker accept cannot keep an old connection alive.
-		lan := in.LANNet.String()
-		wifi := in.WiFiNet.String()
-		rules = append(rules,
-			[]string{"-i", in.WiFiIface, "-o", in.LANIface, "-d", lan, "-j", "ACCEPT"},
-			[]string{"-i", in.LANIface, "-o", in.WiFiIface, "-d", wifi, "-s", lan, "-j", "ACCEPT"},
-			[]string{"-i", in.WiFiIface, "-o", in.WiFiIface, "-d", wifi, "-j", "ACCEPT"},
-			[]string{"-i", in.LANIface, "-o", in.LANIface, "-d", lan, "-j", "ACCEPT"},
-			[]string{"-i", in.WiFiIface, "-o", in.LANIface, "-m", "connmark", "--mark", "0x00000f41", "-j", "ACCEPT"},
-			[]string{"-i", in.LANIface, "-o", in.LANIface, "-m", "connmark", "--mark", "0x00000f41", "-j", "ACCEPT"},
-			[]string{"-i", in.LANIface, "-o", in.WiFiIface, "-m", "connmark", "--mark", "0x00000f41", "-j", "ACCEPT"},
-			[]string{"-i", in.WiFiIface, "-j", "DROP"},
-			[]string{"-i", in.LANIface, "-o", in.LANIface, "-j", "DROP"},
-			[]string{"-i", in.LANIface, "-o", in.WiFiIface, "-j", "DROP"},
-		)
-		return rules
-	}
+	// The tunnel is down. Local addresses stay reachable. Internet for a
+	// direct device is the marked flow. Everything else from a client is
+	// dropped here so a later Docker accept cannot keep an old connection alive.
+	lan := in.LANNet.String()
+	wifi := in.WiFiNet.String()
 	rules = append(rules,
-		[]string{"-i", in.LANIface, "-o", in.LANIface, "-j", "ACCEPT"},
-		[]string{"-i", in.WiFiIface, "-o", in.LANIface, "-j", "ACCEPT"},
-		[]string{"-i", in.LANIface, "-o", in.WiFiIface, "-j", "ACCEPT"},
-		[]string{"-i", in.WiFiIface, "-o", in.WiFiIface, "-d", in.WiFiNet.String(), "-j", "ACCEPT"},
+		[]string{"-i", in.WiFiIface, "-o", in.LANIface, "-d", lan, "-j", "ACCEPT"},
+		[]string{"-i", in.LANIface, "-o", in.WiFiIface, "-d", wifi, "-s", lan, "-j", "ACCEPT"},
+		[]string{"-i", in.WiFiIface, "-o", in.WiFiIface, "-d", wifi, "-j", "ACCEPT"},
+		[]string{"-i", in.LANIface, "-o", in.LANIface, "-d", lan, "-j", "ACCEPT"},
+		[]string{"-i", in.WiFiIface, "-o", in.LANIface, "-m", "connmark", "--mark", "0x00000f41", "-j", "ACCEPT"},
+		[]string{"-i", in.LANIface, "-o", in.LANIface, "-m", "connmark", "--mark", "0x00000f41", "-j", "ACCEPT"},
+		[]string{"-i", in.LANIface, "-o", in.WiFiIface, "-m", "connmark", "--mark", "0x00000f41", "-j", "ACCEPT"},
+		[]string{"-i", in.WiFiIface, "-j", "DROP"},
+		[]string{"-i", in.LANIface, "-o", in.LANIface, "-j", "DROP"},
+		[]string{"-i", in.LANIface, "-o", in.WiFiIface, "-j", "DROP"},
 	)
 	return rules
 }

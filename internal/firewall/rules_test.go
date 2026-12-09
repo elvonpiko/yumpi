@@ -47,7 +47,10 @@ func TestRenderMarksBypassAfterDNAT(t *testing.T) {
 	if strings.Contains(down, "wg0-mullvad") {
 		t.Fatal("down script still names the tunnel")
 	}
-	if !strings.Contains(down, "ip saddr @clients ip daddr 10.64.0.1") {
+	if strings.Contains(down, "ip saddr @clients ip daddr 10.64.0.1") {
+		t.Fatal("a dropped tunnel rewrites DNS for every device")
+	}
+	if !strings.Contains(down, "ip saddr @bypass ip daddr 10.64.0.1") {
 		t.Fatal(down)
 	}
 	if flush := strings.Index(script, "flush set inet yumpi bypass"); flush < 0 {
@@ -94,7 +97,6 @@ func TestGuestCannotLeaveTheTunnel(t *testing.T) {
 
 func TestPauseKeepsDirectAndDropsTheRest(t *testing.T) {
 	in := sampleInput(false)
-	in.BlockWhenDown = true
 	script, err := Render(in)
 	if err != nil {
 		t.Fatal(err)
@@ -187,10 +189,18 @@ func TestGuestCannotReachHomeDevices(t *testing.T) {
 
 func TestClientsCanReachEachOtherWhenTheTunnelIsDown(t *testing.T) {
 	rules := joinRules(ForwardRules(sampleInput(false)))
-	if !strings.Contains(rules, "-i eth0 -o wlan0 -j ACCEPT") || !strings.Contains(rules, "-i wlan0 -o wlan0 -d 10.23.46.0/24 -j ACCEPT") {
-		t.Fatal(rules)
+	for _, want := range []string{
+		"-i wlan0 -o eth0 -d 10.23.45.0/24 -j ACCEPT",
+		"-i eth0 -o wlan0 -d 10.23.46.0/24 -s 10.23.45.0/24 -j ACCEPT",
+		"-i wlan0 -o wlan0 -d 10.23.46.0/24 -j ACCEPT",
+		"-i eth0 -o eth0 -d 10.23.45.0/24 -j ACCEPT",
+		"-i wlan0 -j DROP",
+	} {
+		if !strings.Contains(rules, want) {
+			t.Fatalf("missing %s\n%s", want, rules)
+		}
 	}
-	if strings.Contains(rules, "RELATED,ESTABLISHED") {
+	if strings.Contains(rules, "-i eth0 -o wlan0 -j ACCEPT") || strings.Contains(rules, "RELATED,ESTABLISHED") {
 		t.Fatal(rules)
 	}
 }
@@ -204,7 +214,10 @@ func TestForwardRulesCoverWiredBypass(t *testing.T) {
 		t.Fatal(all)
 	}
 	down := joinRules(ForwardRules(sampleInput(false)))
-	if !strings.Contains(down, "-i eth0 -o eth0 -j ACCEPT") {
+	if !strings.Contains(down, "-i eth0 -o eth0 -m connmark --mark 0x00000f41 -j ACCEPT") {
+		t.Fatal(down)
+	}
+	if strings.Contains(down, "-i eth0 -o eth0 -j ACCEPT") {
 		t.Fatal(down)
 	}
 }

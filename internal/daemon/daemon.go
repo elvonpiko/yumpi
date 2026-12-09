@@ -46,15 +46,14 @@ type Status struct {
 }
 
 type MullvadView struct {
-	Connected     bool   `json:"connected"`
-	State         string `json:"state"`
-	Relay         string `json:"relay"`
-	Location      string `json:"location"`
-	ExitIP        string `json:"exit_ip"`
-	Obfuscated    bool   `json:"obfuscated"`
-	Pinned        string `json:"pinned"`
-	BlockWhenDown bool   `json:"block_when_down"`
-	Reconnecting  bool   `json:"reconnecting"`
+	Connected    bool   `json:"connected"`
+	State        string `json:"state"`
+	Relay        string `json:"relay"`
+	Location     string `json:"location"`
+	ExitIP       string `json:"exit_ip"`
+	Obfuscated   bool   `json:"obfuscated"`
+	Pinned       string `json:"pinned"`
+	Reconnecting bool   `json:"reconnecting"`
 }
 
 type WiFiView struct {
@@ -233,7 +232,7 @@ func (d *Daemon) Status(ctx context.Context) (Status, error) {
 		Online:      snap.Online, LeasesUsed: snap.LeasesUsed, PoolSize: snap.PoolSize, Expiring: snap.Expiring,
 		Mullvad: MullvadView{
 			Connected: vpn.Connected, State: vpn.State, Relay: vpn.Relay, Location: vpn.Location, ExitIP: vpn.ExitIP,
-			Obfuscated: vpn.Obfuscated, Pinned: st.PinnedLocation, BlockWhenDown: st.BlockWhenDown,
+			Obfuscated: vpn.Obfuscated, Pinned: st.PinnedLocation,
 			Reconnecting: !st.ManualDisconnect && !vpn.Connected,
 		},
 		WiFi: WiFiView{
@@ -401,18 +400,6 @@ func (d *Daemon) SetPassword(ctx context.Context, remote, current, next, keep st
 	d.cfg = cfg
 	d.mu.Unlock()
 	d.auth.UseHash(hash, keep)
-	return nil
-}
-
-// SetPause blocks internet for Mullvad devices while the tunnel is down.
-func (d *Daemon) SetPause(ctx context.Context, enabled bool) error {
-	if err := d.store.Update(func(st *state.State) error {
-		st.BlockWhenDown = enabled
-		return nil
-	}); err != nil {
-		return err
-	}
-	d.kick()
 	return nil
 }
 
@@ -765,16 +752,15 @@ func firewallInput(cfg config.Config, st state.State, up bool, leases string) (f
 		}
 	}
 	in := firewall.Input{
-		WiFiIface:     wifi.Iface,
-		LANIface:      lan.Iface,
-		VPNIface:      cfg.Mullvad.Interface,
-		TunnelDNS:     cfg.TunnelDNS(),
-		DirectDNS:     cfg.DirectDNS(),
-		WiFiNet:       wifi.Prefix,
-		LANNet:        lan.Prefix,
-		Bypass:        bypass,
-		VPNUp:         up,
-		BlockWhenDown: st.BlockWhenDown,
+		WiFiIface: wifi.Iface,
+		LANIface:  lan.Iface,
+		VPNIface:  cfg.Mullvad.Interface,
+		TunnelDNS: cfg.TunnelDNS(),
+		DirectDNS: cfg.DirectDNS(),
+		WiFiNet:   wifi.Prefix,
+		LANNet:    lan.Prefix,
+		Bypass:    bypass,
+		VPNUp:     up,
 	}
 	if st.GuestEnabled && cfg.Guest.Passphrase != "" {
 		if gn, err := cfg.GuestNet(); err == nil {

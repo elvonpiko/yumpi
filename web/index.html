@@ -87,14 +87,14 @@
         <dt>Exit</dt><dd id="ov-exit">—</dd>
         <dt>Leases</dt><dd id="ov-leases">—</dd>
       </dl>
-      <p class="copy" id="pause-note" hidden>Internet pauses if Mullvad drops.</p>
+      <p class="copy" id="pause-note" hidden>Devices set to Mullvad have no internet until the tunnel is back. Set one to Direct to use your normal connection.</p>
     </div>
 
     <div id="page-devices" class="page" hidden>
       <div class="head">
         <p class="kicker">Devices</p>
         <h1>Connected now</h1>
-        <p>On sends a device through Mullvad. Off uses your normal internet connection. YumPi remembers the choice for that device.</p>
+        <p>On sends a device through Mullvad. Off uses your normal internet connection. YumPi remembers the choice for that device. While Mullvad is down, Direct is how that device reaches the internet.</p>
       </div>
       <div class="hd"><h2>Online</h2><input id="q" placeholder="Search" aria-label="Search devices"></div>
       <div class="tw"><table>
@@ -153,8 +153,7 @@
               <button class="btn o" type="button" id="unpin-btn">Any country</button>
             </div>
             <p class="err" id="vpn-err" role="alert"></p>
-            <label class="check"><input class="sw" id="pause-sw" type="checkbox"> Block internet when Mullvad is down</label>
-            <p class="copy" id="pause-copy">Devices set to Mullvad lose the internet until the tunnel is back. Devices set to Direct keep your normal connection. This dashboard and other devices on your network stay reachable.</p>
+            <p class="copy" id="pause-copy">If Mullvad is down, devices set to Mullvad have no internet. Set one to Direct to use your normal connection. This dashboard and other devices on your network stay reachable.</p>
           </div>
         </div>
         <div>
