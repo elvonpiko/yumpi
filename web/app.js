@@ -389,18 +389,6 @@ $("pause-sw").addEventListener("change", async () => {
 
 $("country").addEventListener("change", fillCities);
 
-$("loc-form").addEventListener("submit", async (ev) => {
-  ev.preventDefault();
-  $("vpn-err").textContent = "";
-  try {
-    const location = await useLocation();
-    flash("Connecting to " + location);
-    setTimeout(() => refresh().catch(() => {}), 1500);
-  } catch (err) {
-    $("vpn-err").textContent = err.message;
-  }
-});
-
 $("unpin-btn").addEventListener("click", async () => {
   $("vpn-err").textContent = "";
   try {

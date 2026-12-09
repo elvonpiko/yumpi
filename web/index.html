@@ -144,12 +144,15 @@
       <div class="dhcp">
         <div>
           <h2>Tunnel</h2>
-          <p class="copy">Connect and Disconnect start or stop the tunnel. They keep the country already pinned. To change country, use the list on the right.</p>
-          <p class="copy">If the tunnel drops, YumPi brings it back. Disconnect is the one choice that stays off.</p>
-          <button class="btn" type="button" id="vpn-btn">Connect</button>
-          <button class="btn o" type="button" id="unpin-btn">Any country</button>
-          <p class="err" id="vpn-err" role="alert"></p>
+          <p class="copy">Choose a country and a city, then press Connect. YumPi pins that place. If the tunnel drops, YumPi brings it back. Disconnect is the one choice that stays off.</p>
           <div class="stack">
+            <label class="field"><span>Country</span><select id="country" name="country"></select></label>
+            <label class="field"><span>City</span><select id="city" name="city"></select></label>
+            <div>
+              <button class="btn" type="button" id="vpn-btn">Connect</button>
+              <button class="btn o" type="button" id="unpin-btn">Any country</button>
+            </div>
+            <p class="err" id="vpn-err" role="alert"></p>
             <label class="check"><input class="sw" id="pause-sw" type="checkbox"> Block internet when Mullvad is down</label>
             <p class="copy" id="pause-copy">Devices set to Mullvad lose the internet until the tunnel is back. Devices set to Direct keep your normal connection. This dashboard and other devices on your network stay reachable.</p>
           </div>
@@ -162,11 +165,6 @@
             <dt>Exit</dt><dd id="vpn-ip">—</dd>
             <dt>Pinned</dt><dd id="vpn-pin">—</dd>
           </dl>
-          <form id="loc-form" class="stack">
-            <label class="field"><span>Country</span><select id="country" name="country"></select></label>
-            <label class="field"><span>City</span><select id="city" name="city"></select></label>
-            <div><button class="btn" type="submit">Use this location</button></div>
-          </form>
         </div>
       </div>
       <div class="dhcp">

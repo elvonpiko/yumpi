@@ -147,6 +147,32 @@ func TestConnectingAndANewHandshakeAreLeftAlone(t *testing.T) {
 	}
 }
 
+func TestChoosingALocationPinsItAndConnects(t *testing.T) {
+	d, run := testDaemon(t)
+	if err := d.MullvadAction(context.Background(), "location", "se got"); err != nil {
+		t.Fatal(err)
+	}
+	st := d.store.Get()
+	if st.PinnedLocation != "se got" || st.ManualDisconnect {
+		t.Fatalf("%+v", st)
+	}
+	if run.count("mullvad relay set location se got") != 1 || run.count("mullvad connect") != 1 {
+		t.Fatalf("%v", run.calls)
+	}
+	if err := d.MullvadAction(context.Background(), "location", "not a place"); err == nil {
+		t.Fatal("accepted a bad location")
+	}
+	if d.store.Get().PinnedLocation != "se got" || run.count("mullvad relay set location se got") != 1 {
+		t.Fatal("a rejected location changed the pin")
+	}
+	if err := d.MullvadAction(context.Background(), "unpin", ""); err != nil {
+		t.Fatal(err)
+	}
+	if d.store.Get().PinnedLocation != "" || run.count("mullvad relay set location any") != 1 {
+		t.Fatalf("pin %q calls %v", d.store.Get().PinnedLocation, run.calls)
+	}
+}
+
 func TestSetWiFiLeavesTheRadioAloneWhenNothingChanges(t *testing.T) {
 	d, _ := testDaemon(t)
 	if err := d.SetWiFi(context.Background(), "YumPi", "", "5"); err != nil {
