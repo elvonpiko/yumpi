@@ -126,6 +126,75 @@ func TestPauseKeepsDirectAndDropsTheRest(t *testing.T) {
 	}
 }
 
+func TestClientsReachEachOtherWhileTheTunnelIsUp(t *testing.T) {
+	script, err := Render(sampleInput(true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"ip saddr @clients ip daddr @clients ct mark set 0x00000f41 meta mark set 0x6d6f6c65",
+		"ip saddr @clients ip saddr != @bypass ip daddr != @clients ct mark set 0",
+		`ip saddr @clients ip daddr @clients oifname "wg0-mullvad" drop`,
+		"ip saddr @clients ip daddr @clients accept",
+		"ip daddr != @clients meta nfproto ipv4 masquerade",
+	} {
+		if !strings.Contains(script, want) {
+			t.Fatalf("missing %q\n%s", want, script)
+		}
+	}
+	rules := joinRules(ForwardRules(sampleInput(true)))
+	for _, want := range []string{
+		"-i wlan0 -o eth0 -d 10.23.45.0/24 -j ACCEPT",
+		"-i eth0 -o wlan0 -d 10.23.46.0/24 -j ACCEPT",
+		"-i wlan0 -o wlan0 -d 10.23.46.0/24 -j ACCEPT",
+		"-i eth0 -o eth0 -d 10.23.45.0/24 -j ACCEPT",
+		"-i wlan0 -o eth0 -m connmark --mark 0x00000f41 -j ACCEPT",
+	} {
+		if !strings.Contains(rules, want) {
+			t.Fatalf("missing %s\n%s", want, rules)
+		}
+	}
+	if strings.Contains(rules, "-i eth0 -o wlan0 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT") {
+		t.Fatal("a wired device can only answer Wi-Fi, not start a connection")
+	}
+}
+
+func TestGuestCannotReachHomeDevices(t *testing.T) {
+	in := sampleInput(true)
+	in.GuestOn = true
+	in.GuestIface = "wlan0_0"
+	in.GuestGW = netip.MustParseAddr("10.23.47.1")
+	in.GuestNet = netip.MustParsePrefix("10.23.47.0/24")
+	script, err := Render(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"ip saddr @guest ip daddr @clients drop",
+		"ip saddr @clients ip daddr @guest drop",
+	} {
+		if !strings.Contains(script, want) {
+			t.Fatalf("missing %q\n%s", want, script)
+		}
+	}
+	rules := joinRules(ForwardRules(in))
+	drop := strings.Index(rules, "-i wlan0_0 -j DROP")
+	reach := strings.Index(rules, "-i wlan0 -o eth0 -d 10.23.45.0/24 -j ACCEPT")
+	if drop < 0 || reach < 0 || drop > reach {
+		t.Fatalf("guest drop %d client reach %d\n%s", drop, reach, rules)
+	}
+}
+
+func TestClientsCanReachEachOtherWhenTheTunnelIsDown(t *testing.T) {
+	rules := joinRules(ForwardRules(sampleInput(false)))
+	if !strings.Contains(rules, "-i eth0 -o wlan0 -j ACCEPT") || !strings.Contains(rules, "-i wlan0 -o wlan0 -d 10.23.46.0/24 -j ACCEPT") {
+		t.Fatal(rules)
+	}
+	if strings.Contains(rules, "RELATED,ESTABLISHED") {
+		t.Fatal(rules)
+	}
+}
+
 func TestForwardRulesCoverWiredBypass(t *testing.T) {
 	all := joinRules(ForwardRules(sampleInput(true)))
 	if !strings.Contains(all, "-i eth0 -o eth0 -m connmark --mark 0x00000f41 -j ACCEPT") {

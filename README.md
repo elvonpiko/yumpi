@@ -25,6 +25,7 @@ The dashboard is on the Pi at `https://<pi>:8443`. If the tunnel drops, YumPi br
 - The installer reads the wired network already on the Pi and asks before it saves it. Wi-Fi uses a separate subnet that does not overlap that network. Wired clients that lease from the Pi use the Pi as their gateway.
 - Lookups go to Mullvad DNS (`10.64.0.1`), so they follow the tunnel.
 - A device set to direct keeps that choice by its MAC, and its DNS goes to `1.1.1.1`.
+- Devices on YumPi's Wi-Fi and wired LAN can ping each other and open SSH, whether or not their internet goes through Mullvad. Use the address on the Devices page. Guest Wi-Fi stays separate from both.
 - If the tunnel drops, YumPi brings it back. Disconnect is the one choice that stays off. While it is down, clients use the direct path, or pause if that setting is on. A device set to direct keeps that path.
 - Guest Wi-Fi can be turned on later. Guests stay on Mullvad and cannot reach the LAN or the dashboard.
 - The dashboard is HTTPS only, at `https://<pi>:8443`. Trust the Pi’s certificate once. Do not forward that port from the internet. The sign-in password can be changed in Settings.

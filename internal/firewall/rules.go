@@ -11,20 +11,20 @@ import (
 
 // Input is everything the ruleset is allowed to depend on.
 type Input struct {
-	WiFiIface      string
-	LANIface       string
-	VPNIface       string
-	TunnelDNS      netip.Addr
-	DirectDNS      netip.Addr
-	WiFiNet        netip.Prefix
-	LANNet         netip.Prefix
-	Bypass         []netip.Addr
-	VPNUp          bool
-	BlockWhenDown  bool
-	GuestIface     string
-	GuestGW        netip.Addr
-	GuestNet       netip.Prefix
-	GuestOn        bool
+	WiFiIface     string
+	LANIface      string
+	VPNIface      string
+	TunnelDNS     netip.Addr
+	DirectDNS     netip.Addr
+	WiFiNet       netip.Prefix
+	LANNet        netip.Prefix
+	Bypass        []netip.Addr
+	VPNUp         bool
+	BlockWhenDown bool
+	GuestIface    string
+	GuestGW       netip.Addr
+	GuestNet      netip.Prefix
+	GuestOn       bool
 }
 
 var ifaceRE = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_.:-]{0,14}$`)
@@ -91,8 +91,14 @@ func Render(in Input) (string, error) {
 		// Mullvad keeps applying a mark for the life of a connection. Clear it
 		// once that address is no longer on the direct path, including when a
 		// paused device still carries a mark from before the tunnel dropped.
-		b.WriteString("add rule inet yumpi exclude ip saddr @clients ip saddr != @bypass ct mark set 0 meta mark set 0\n")
+		// Traffic headed for another device on YumPi is excluded: that mark is
+		// what keeps the packet on the local route instead of inside the tunnel.
+		b.WriteString("add rule inet yumpi exclude ip saddr @clients ip saddr != @bypass ip daddr != @clients ct mark set 0 meta mark set 0\n")
 	}
+	// Traffic between two home devices has to stay on the normal route, and
+	// Mullvad's forward chain has to let it through. The packet mark keeps the
+	// route local. The conntrack mark is what that chain accepts.
+	b.WriteString("add rule inet yumpi exclude ip saddr @clients ip daddr @clients ct mark set 0x00000f41 meta mark set 0x6d6f6c65\n")
 	if in.GuestOn {
 		// Visitors may use DHCP and DNS on the Pi. Everything else to the Pi is dropped,
 		// including the dashboard.
@@ -104,14 +110,29 @@ func Render(in Input) (string, error) {
 		fmt.Fprintf(&b, "add rule inet yumpi guest_in iifname %q drop\n", in.GuestIface)
 	}
 
+	// Mullvad drops forwarded traffic it did not allow. This chain runs first.
+	// Home devices may reach each other. That same traffic must not leave
+	// through the tunnel, and a guest may not reach either network.
+	b.WriteString("add chain inet yumpi local { type filter hook forward priority -10 ; policy accept ; }\n")
+	if in.GuestOn {
+		b.WriteString("add rule inet yumpi local ip saddr @guest ip daddr @clients drop\n")
+		b.WriteString("add rule inet yumpi local ip saddr @clients ip daddr @guest drop\n")
+	}
+	if in.VPNUp && in.VPNIface != "" {
+		fmt.Fprintf(&b, "add rule inet yumpi local ip saddr @clients ip daddr @clients oifname %s drop\n", quote(in.VPNIface))
+	}
+	b.WriteString("add rule inet yumpi local ip saddr @clients ip daddr @clients accept\n")
+
 	b.WriteString("add chain inet yumpi srcnat { type nat hook postrouting priority srcnat ; policy accept ; }\n")
 	if in.VPNUp && in.VPNIface != "" {
 		fmt.Fprintf(&b, "add rule inet yumpi srcnat oifname %q meta nfproto ipv4 masquerade\n", in.VPNIface)
 	}
+	// Masquerade is for the path out to the internet. A packet whose destination
+	// is another device on YumPi keeps its own address, so SSH and ping see it.
 	if failOpen {
-		b.WriteString("add rule inet yumpi srcnat ip saddr @clients oifname " + quote(in.LANIface) + " meta nfproto ipv4 masquerade\n")
+		b.WriteString("add rule inet yumpi srcnat ip saddr @clients oifname " + quote(in.LANIface) + " ip daddr != @clients meta nfproto ipv4 masquerade\n")
 	} else {
-		b.WriteString("add rule inet yumpi srcnat ip saddr @bypass oifname " + quote(in.LANIface) + " meta nfproto ipv4 masquerade\n")
+		b.WriteString("add rule inet yumpi srcnat ip saddr @bypass oifname " + quote(in.LANIface) + " ip daddr != @clients meta nfproto ipv4 masquerade\n")
 	}
 	return b.String(), nil
 }
@@ -165,9 +186,14 @@ func ForwardRules(in Input) [][]string {
 			[]string{"-i", in.LANIface, "-o", in.VPNIface, "-j", "ACCEPT"},
 			[]string{"-i", in.VPNIface, "-o", in.WiFiIface, "-m", "conntrack", "--ctstate", "RELATED,ESTABLISHED", "-j", "ACCEPT"},
 			[]string{"-i", in.VPNIface, "-o", in.LANIface, "-m", "conntrack", "--ctstate", "RELATED,ESTABLISHED", "-j", "ACCEPT"},
+		)
+		rules = append(rules, clientReach(in)...)
+		// Direct internet is the marked flow. It is separate from device-to-device
+		// traffic, which is accepted above without a mark.
+		rules = append(rules,
+			[]string{"-i", in.WiFiIface, "-o", in.LANIface, "-m", "connmark", "--mark", "0x00000f41", "-j", "ACCEPT"},
 			[]string{"-i", in.LANIface, "-o", in.LANIface, "-m", "connmark", "--mark", "0x00000f41", "-j", "ACCEPT"},
-			[]string{"-i", in.WiFiIface, "-o", in.LANIface, "-j", "ACCEPT"},
-			[]string{"-i", in.LANIface, "-o", in.WiFiIface, "-m", "conntrack", "--ctstate", "RELATED,ESTABLISHED", "-j", "ACCEPT"},
+			[]string{"-i", in.LANIface, "-o", in.WiFiIface, "-m", "connmark", "--mark", "0x00000f41", "-j", "ACCEPT"},
 		)
 		return rules
 	}
@@ -180,6 +206,8 @@ func ForwardRules(in Input) [][]string {
 		rules = append(rules,
 			[]string{"-i", in.WiFiIface, "-o", in.LANIface, "-d", lan, "-j", "ACCEPT"},
 			[]string{"-i", in.LANIface, "-o", in.WiFiIface, "-d", wifi, "-s", lan, "-j", "ACCEPT"},
+			[]string{"-i", in.WiFiIface, "-o", in.WiFiIface, "-d", wifi, "-j", "ACCEPT"},
+			[]string{"-i", in.LANIface, "-o", in.LANIface, "-d", lan, "-j", "ACCEPT"},
 			[]string{"-i", in.WiFiIface, "-o", in.LANIface, "-m", "connmark", "--mark", "0x00000f41", "-j", "ACCEPT"},
 			[]string{"-i", in.LANIface, "-o", in.LANIface, "-m", "connmark", "--mark", "0x00000f41", "-j", "ACCEPT"},
 			[]string{"-i", in.LANIface, "-o", in.WiFiIface, "-m", "connmark", "--mark", "0x00000f41", "-j", "ACCEPT"},
@@ -192,9 +220,23 @@ func ForwardRules(in Input) [][]string {
 	rules = append(rules,
 		[]string{"-i", in.LANIface, "-o", in.LANIface, "-j", "ACCEPT"},
 		[]string{"-i", in.WiFiIface, "-o", in.LANIface, "-j", "ACCEPT"},
-		[]string{"-i", in.LANIface, "-o", in.WiFiIface, "-m", "conntrack", "--ctstate", "RELATED,ESTABLISHED", "-j", "ACCEPT"},
+		[]string{"-i", in.LANIface, "-o", in.WiFiIface, "-j", "ACCEPT"},
+		[]string{"-i", in.WiFiIface, "-o", in.WiFiIface, "-d", in.WiFiNet.String(), "-j", "ACCEPT"},
 	)
 	return rules
+}
+
+// clientReach lets Wi-Fi and wired devices open connections to each other.
+// Docker's FORWARD policy is drop, so a missing rule here blocks SSH and ping.
+func clientReach(in Input) [][]string {
+	wifi := in.WiFiNet.String()
+	lan := in.LANNet.String()
+	return [][]string{
+		{"-i", in.WiFiIface, "-o", in.LANIface, "-d", lan, "-j", "ACCEPT"},
+		{"-i", in.LANIface, "-o", in.WiFiIface, "-d", wifi, "-j", "ACCEPT"},
+		{"-i", in.WiFiIface, "-o", in.WiFiIface, "-d", wifi, "-j", "ACCEPT"},
+		{"-i", in.LANIface, "-o", in.LANIface, "-d", lan, "-j", "ACCEPT"},
+	}
 }
 
 // DHCPPlan says which Mullvad input rules to delete and which interfaces still
