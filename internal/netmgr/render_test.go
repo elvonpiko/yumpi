@@ -49,6 +49,13 @@ func TestWPA2VectorAndHostapd(t *testing.T) {
 	if strings.Contains(with, "guestpass") || !strings.Contains(with, "bss=wlan0_0") || !strings.Contains(with, "ap_isolate=1") {
 		t.Fatal(with)
 	}
+	main, guestBSS, ok := strings.Cut(with, "bss=")
+	if !ok || !strings.Contains(main, "ap_isolate=0\n") || strings.Contains(main, "ap_isolate=1") || !strings.Contains(main, "ap_max_inactivity=60\n") {
+		t.Fatal(main)
+	}
+	if !strings.Contains(guestBSS, "ap_isolate=1\n") || !strings.Contains(guestBSS, "ap_max_inactivity=60\n") {
+		t.Fatal(guestBSS)
+	}
 }
 
 func TestDNSMasqIsDHCPOnly(t *testing.T) {

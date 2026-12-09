@@ -46,6 +46,10 @@ func HostapdConf(wifi config.WiFi, guest config.Guest, guestOn bool, denyPath, c
 	b.WriteString("wpa_key_mgmt=WPA-PSK\n")
 	b.WriteString("rsn_pairwise=CCMP\n")
 	b.WriteString("macaddr_acl=0\n")
+	// Stations on this network can talk to each other. A client that
+	// disappears without signing off is probed, then removed, after a minute.
+	b.WriteString("ap_isolate=0\n")
+	b.WriteString("ap_max_inactivity=60\n")
 	fmt.Fprintf(&b, "deny_mac_file=%s\n", denyPath)
 	fmt.Fprintf(&b, "ctrl_interface=%s\n", ctrlDir)
 	b.WriteString("ctrl_interface_group=0\n")
@@ -53,6 +57,7 @@ func HostapdConf(wifi config.WiFi, guest config.Guest, guestOn bool, denyPath, c
 		fmt.Fprintf(&b, "bss=%s\n", guest.Interface)
 		fmt.Fprintf(&b, "ssid=%s\n", guest.SSID)
 		b.WriteString("ap_isolate=1\n")
+		b.WriteString("ap_max_inactivity=60\n")
 		b.WriteString("wpa=2\n")
 		fmt.Fprintf(&b, "wpa_psk=%s\n", WPA2PSK(guest.SSID, guest.Passphrase))
 		b.WriteString("wpa_key_mgmt=WPA-PSK\n")

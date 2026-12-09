@@ -83,10 +83,12 @@ func Assemble(now time.Time, wifi, lan config.Network, self []netip.Addr, upstre
 		}
 		expired := !l.Expiry.IsZero() && !l.Expiry.After(now)
 		_, onStation := stationMAC[l.MAC]
-		online := false
-		if source == "wifi" {
-			online = onStation || neighborUp(neighbors[l.IP])
-		} else {
+		// A Wi-Fi client that has left still sits in the neighbor table as
+		// STALE, often for a long time. The station list is who is associated
+		// now. A quiet wired host goes STALE while it is still plugged in, so
+		// the neighbor table remains the signal on Ethernet.
+		online := onStation
+		if source != "wifi" {
 			online = neighborUp(neighbors[l.IP])
 		}
 		if !expired {
@@ -133,9 +135,13 @@ func Assemble(now time.Time, wifi, lan config.Network, self []netip.Addr, upstre
 		if name == "" {
 			name = fallbackName(source)
 		}
+		online := neighborUp(neighbors[ip])
+		if source == "wifi" {
+			online = has(stationMAC, r.MAC)
+		}
 		byIP[r.IP] = &Device{
 			IP: r.IP, MAC: r.MAC, Name: name, Source: source,
-			Online: neighborUp(neighbors[ip]) || (source == "wifi" && has(stationMAC, r.MAC)),
+			Online: online,
 			VPN:    !has(bypass, r.IP) && !has(directMAC, r.MAC), Blocked: has(blocked, r.MAC),
 			Lease: "Reserved", Reserved: true, Usage: usageOf(stationDump, r.MAC),
 		}
