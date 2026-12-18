@@ -44,7 +44,7 @@ func New(svc Service, assets fs.FS, log *slog.Logger) http.Handler {
 	if log == nil {
 		log = slog.Default()
 	}
-	s := &server{svc: svc, assets: assets, log: log}
+	s := &server{svc: svc, assets: assets, log: log, feed: newLiveFeed(svc, log)}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
@@ -54,6 +54,7 @@ func New(svc Service, assets fs.FS, log *slog.Logger) http.Handler {
 	mux.HandleFunc("POST /api/login", s.login)
 	mux.Handle("POST /api/logout", s.auth(http.HandlerFunc(s.logout)))
 	mux.Handle("GET /api/status", s.auth(http.HandlerFunc(s.status)))
+	mux.Handle("GET /api/events", s.auth(http.HandlerFunc(s.events)))
 	mux.Handle("GET /api/relays", s.auth(http.HandlerFunc(s.relays)))
 	mux.Handle("POST /api/device/vpn", s.auth(http.HandlerFunc(s.vpn)))
 	mux.Handle("POST /api/device/block", s.auth(http.HandlerFunc(s.block)))
@@ -73,6 +74,7 @@ type server struct {
 	svc    Service
 	assets fs.FS
 	log    *slog.Logger
+	feed   *liveFeed
 }
 
 func (s *server) login(w http.ResponseWriter, r *http.Request) {
@@ -248,6 +250,7 @@ func (s *server) wifi(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) writeCall(w http.ResponseWriter, r *http.Request, err error) {
 	if err == nil {
+		s.feed.kick()
 		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 		return
 	}

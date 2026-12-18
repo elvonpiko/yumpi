@@ -35,4 +35,10 @@ func TestConnectPinsTheCountryAndCity(t *testing.T) {
 	if !strings.Contains(html, "Set one to Direct") {
 		t.Fatal("the dashboard does not say how a device reaches the internet while Mullvad is down")
 	}
+	if !strings.Contains(js, `new EventSource("/api/events")`) || !strings.Contains(html, `id="toasts"`) {
+		t.Fatal("the dashboard does not follow the tunnel live")
+	}
+	if strings.Contains(js, "setTimeout(() => refresh()") {
+		t.Fatal("connect still waits on a timer instead of the live stream")
+	}
 }

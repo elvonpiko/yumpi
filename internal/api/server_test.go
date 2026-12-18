@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -279,6 +280,105 @@ func TestWiFiBandRoundTrip(t *testing.T) {
 	res.Body.Close()
 	if st := status(); st.WiFi.Band != "5" || st.WiFi.Channel != 36 {
 		t.Fatalf("%+v", st.WiFi)
+	}
+}
+
+func TestLiveEventsFollowAChange(t *testing.T) {
+	d, _ := newDaemon(t)
+	srv := httptest.NewServer(New(d, web.FS, nil))
+	defer srv.Close()
+
+	res, err := http.Get(srv.URL + "/api/events")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("events %d", res.StatusCode)
+	}
+	res.Body.Close()
+
+	login, err := http.Post(srv.URL+"/api/login", "application/json", strings.NewReader(`{"password":"correct-password"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := login.Cookies()[0]
+	login.Body.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+"/api/events", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.AddCookie(c)
+	res, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK || !strings.Contains(res.Header.Get("Content-Type"), "text/event-stream") {
+		t.Fatalf("stream %d %s", res.StatusCode, res.Header.Get("Content-Type"))
+	}
+	rd := bufio.NewReader(res.Body)
+	st := readStatusEvent(t, rd)
+	if !st.Mullvad.Connected || len(st.Devices) != 1 || !st.Devices[0].VPN {
+		t.Fatalf("first %+v devices %+v", st.Mullvad, st.Devices)
+	}
+
+	post, err := http.NewRequest(http.MethodPost, srv.URL+"/api/device/vpn", strings.NewReader(`{"ip":"10.23.46.50","enabled":false}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	post.Header.Set("Content-Type", "application/json")
+	post.AddCookie(c)
+	changed, err := http.DefaultClient.Do(post)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if changed.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(changed.Body)
+		changed.Body.Close()
+		t.Fatalf("vpn %d %s", changed.StatusCode, body)
+	}
+	changed.Body.Close()
+
+	st = readStatusEvent(t, rd)
+	if len(st.Devices) != 1 || st.Devices[0].VPN {
+		t.Fatalf("after %+v", st.Devices)
+	}
+}
+
+func readStatusEvent(t *testing.T, rd *bufio.Reader) daemon.Status {
+	t.Helper()
+	type result struct {
+		st  daemon.Status
+		err error
+	}
+	ch := make(chan result, 1)
+	go func() {
+		for {
+			line, err := rd.ReadString('\n')
+			if strings.HasPrefix(line, "data: ") {
+				var st daemon.Status
+				jerr := json.Unmarshal([]byte(strings.TrimSpace(strings.TrimPrefix(line, "data: "))), &st)
+				ch <- result{st, jerr}
+				return
+			}
+			if err != nil {
+				ch <- result{err: err}
+				return
+			}
+		}
+	}()
+	select {
+	case got := <-ch:
+		if got.err != nil {
+			t.Fatal(got.err)
+		}
+		return got.st
+	case <-time.After(5 * time.Second):
+		t.Fatal("no status event")
+		return daemon.Status{}
 	}
 }
 
