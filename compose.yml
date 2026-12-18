@@ -1,6 +1,6 @@
 services:
   yumpi:
-    image: ghcr.io/elvonpiko/yumpi:v0.2.3
+    image: ghcr.io/elvonpiko/yumpi:v0.2.4
     build:
       context: .
       network: host
